@@ -1,0 +1,63 @@
+# =============================================
+# 1. CARGA DE DATOS
+# =============================================
+from pyspark.sql import SparkSession
+
+# Crear la sesión de Spark
+spark = SparkSession.builder \
+    .appName("Analisis_Trafico_Bogota") \
+    .getOrCreate()
+
+# Cargar el dataset desde la fuente original (archivo CSV)
+ruta_datos = "data/incidentes_transito_bogota.csv"
+
+df = spark.read.option("header", "true").option("inferSchema", "true").csv(ruta_datos)
+
+# Mostrar las primeras filas
+df.show(5)
+# =============================================
+# 2. LIMPIEZA Y TRANSFORMACIÓN DE DATOS
+# =============================================
+from pyspark.sql.functions import col, to_timestamp, hour, dayofweek, month, year
+
+# Eliminar filas con valores nulos en campos importantes
+df_limpio = df.dropna(subset=["fecha", "hora", "localidad", "tipo_incidente", "latitud", "longitud"])
+
+# Crear una columna de tipo timestamp combinando fecha y hora
+df_limpio = df_limpio.withColumn("fecha_hora", to_timestamp(col("fecha") + " " + col("hora"), "yyyy-MM-dd HH:mm:ss"))
+
+# Extraer componentes temporales
+df_limpio = df_limpio.withColumn("hora_dia", hour(col("fecha_hora"))) \
+                     .withColumn("dia_semana", dayofweek(col("fecha_hora"))) \
+                     .withColumn("mes", month(col("fecha_hora"))) \
+                     .withColumn("anio", year(col("fecha_hora")))
+
+# Mostrar el esquema limpio
+df_limpio.printSchema()
+# =============================================
+# 3. ANÁLISIS EXPLORATORIO
+# =============================================
+from pyspark.sql.functions import count
+
+# Total de incidentes por año
+incidentes_por_anio = df_limpio.groupBy("anio").agg(count("*").alias("total_incidentes"))
+incidentes_por_anio.show()
+
+# Tipos de incidentes más frecuentes
+tipos_incidentes = df_limpio.groupBy("tipo_incidente").agg(count("*").alias("frecuencia")).orderBy(col("frecuencia").desc())
+tipos_incidentes.show(10)
+
+# Incidentes por localidad
+incidentes_localidad = df_limpio.groupBy("localidad").agg(count("*").alias("total_incidentes")).orderBy(col("total_incidentes").desc())
+incidentes_localidad.show(10)
+# =============================================
+# 4. ALMACENAMIENTO DE RESULTADOS
+# =============================================
+# Guardar los resultados en formato Parquet (eficiente y comprimido)
+ruta_salida = "resultados/trafico_bogota/"
+
+incidentes_por_anio.write.mode("overwrite").parquet(ruta_salida + "incidentes_por_anio.parquet")
+tipos_incidentes.write.mode("overwrite").parquet(ruta_salida + "tipos_incidentes.parquet")
+incidentes_localidad.write.mode("overwrite").parquet(ruta_salida + "incidentes_localidad.parquet")
+
+print("✅ Procesamiento en batch completado y resultados almacenados correctamente.")
